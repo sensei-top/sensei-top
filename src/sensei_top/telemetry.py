@@ -11,6 +11,9 @@ Contracts:
   ``scrub.scrub_text`` with the names ``diagnostics.known_names`` finds at
   that moment, then sets ``user`` to the account's ID alone (or drops it)
   and removes ``server_name``.
+- ``before_send`` drops one event outright: the ``ConnectionResetError``
+  asyncio logs from ``_call_connection_lost`` on Windows, when a client
+  resets a kept-alive connection (see ``_is_proactor_reset``).
 - A request's ``url`` and the event's ``transaction`` are the matched route's
   template (``/api/matches/{match_id}``), never the concrete path, and the
   query string is dropped; a request no route matched carries neither.
@@ -122,13 +125,34 @@ def _route_template_only(event: Event) -> None:
             request["url"] = template
 
 
+def _is_proactor_reset(event: Event) -> bool:
+    """True for the noise Windows' proactor event loop logs when a client
+    (Electron, closing a kept-alive connection) resets the socket: its
+    ``_call_connection_lost`` calls ``shutdown()`` on the dead socket, the
+    ``ConnectionResetError`` (WinError 10054) reaches asyncio's default
+    exception handler, which logs it at ERROR, and the logging integration
+    turns that into an event. No request failed. Matched on the logger, the
+    exception type and the innermost frame together, so a reset raised in
+    our own code is still reported."""
+    if event.get("logger") != "asyncio":
+        return False
+    values = (event.get("exception") or {}).get("values") or []
+    if not values or values[-1].get("type") != "ConnectionResetError":
+        return False
+    frames = (values[-1].get("stacktrace") or {}).get("frames") or []
+    return bool(frames) and frames[-1].get("function") == "_call_connection_lost"
+
+
 def make_before_send(
     user_id: str | None, names: Callable[[], Iterable[str]]
-) -> Callable[[Event, dict[str, Any]], Event]:
+) -> Callable[[Event, dict[str, Any]], Event | None]:
     """The ``before_send`` hook: ``names`` is called once per event, so an
-    opponent met since the server started is scrubbed too."""
+    opponent met since the server started is scrubbed too. Returns ``None``,
+    which drops the event, for ``_is_proactor_reset``."""
 
-    def before_send(event: Event, hint: dict[str, Any]) -> Event:
+    def before_send(event: Event, hint: dict[str, Any]) -> Event | None:
+        if _is_proactor_reset(event):
+            return None
         known = list(names())
         _route_template_only(event)
         cleaned: Event = _scrubbed(event, known)

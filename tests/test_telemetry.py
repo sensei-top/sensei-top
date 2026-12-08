@@ -348,3 +348,61 @@ def test_an_unmatched_path_sends_no_path_at_all(tmp_path, monkeypatch):
     dumped = json.dumps(event, default=str)
     assert "m-4711" not in dumped
     assert "x=1" not in dumped
+
+
+# --- the proactor reset noise is dropped, a real reset is not ---
+
+
+def _call_connection_lost() -> None:
+    """Stands in for ``_ProactorBasePipeTransport._call_connection_lost``,
+    whose ``shutdown()`` raises this on Windows once the client has reset."""
+    raise ConnectionResetError(10054, "An existing connection was forcibly closed")
+
+
+def _drop_connection() -> None:
+    raise ConnectionResetError(10054, "An existing connection was forcibly closed")
+
+
+def _events_from_loop_callbacks(tmp_path, callbacks) -> list[dict]:
+    """Runs each callback on a real event loop, so asyncio's default exception
+    handler logs what it raises exactly as it does in ``serve``."""
+    import asyncio
+
+    env = {telemetry.DSN_ENV: FAKE_DSN, telemetry.CONSENT_ENV: "1"}
+    recorder = Recorder()
+    sentry_sdk.init(transport=recorder, **telemetry.options(tmp_path / "absent.db", env))
+
+    async def run() -> None:
+        loop = asyncio.get_running_loop()
+        for callback in callbacks:
+            loop.call_soon(callback)
+        await asyncio.sleep(0)
+
+    asyncio.run(run())
+    sentry_sdk.flush()
+    return [e.get_event() for e in recorder.envelopes if e.get_event() is not None]
+
+
+def test_the_proactor_reset_asyncio_logs_is_not_sent(tmp_path):
+    assert _events_from_loop_callbacks(tmp_path, [_call_connection_lost]) == []
+
+
+def test_a_reset_from_any_other_callback_is_still_sent(tmp_path):
+    events = _events_from_loop_callbacks(tmp_path, [_drop_connection])
+    assert len(events) == 1
+    assert events[0]["logger"] == "asyncio"
+    assert events[0]["exception"]["values"][-1]["type"] == "ConnectionResetError"
+
+
+def test_a_reset_logged_by_our_own_code_is_still_sent(tmp_path):
+    env = {telemetry.DSN_ENV: FAKE_DSN, telemetry.CONSENT_ENV: "1"}
+    recorder = Recorder()
+    sentry_sdk.init(transport=recorder, **telemetry.options(tmp_path / "absent.db", env))
+    try:
+        _call_connection_lost()
+    except ConnectionResetError:
+        logging.getLogger("sensei_top.sync").exception("push failed")
+    sentry_sdk.flush()
+    events = [e.get_event() for e in recorder.envelopes if e.get_event() is not None]
+    assert len(events) == 1
+    assert events[0]["exception"]["values"][-1]["type"] == "ConnectionResetError"
