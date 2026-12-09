@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The rules coach answers every signed-in account, not only the test
   accounts (since 2026-11-18, on the coach's side, with no update
   needed). The terms of use no longer carry the "Being tested" notice.
+- Coach's model picker offers the newest Claude models: Opus 5.5 (still
+  the default), Fable 5.2 and Haiku 5.5, in place of Opus 5, Fable 5.1
+  and Sonnet 5. A model you set yourself in the config file still works,
+  and still shows in the picker. Haiku 5.5 costs more per token once one
+  request's prompt is over 100,000 tokens. The note under the picker
+  says both prices, and a report's cost is worked out request by
+  request at the price each one paid.
 
 ### Fixed
 

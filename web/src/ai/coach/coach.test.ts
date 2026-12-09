@@ -303,6 +303,19 @@ describe('modelCostNote', () => {
     )
   })
 
+  it('adds the higher price for a long prompt when the model has one', () => {
+    const tiered = [
+      {
+        id: 'model-t', label: 'Model T', input_per_mtok: 0.1, output_per_mtok: 0.5,
+        long_prompt_tokens: 100000, long_prompt_input_per_mtok: 0.5, long_prompt_output_per_mtok: 2.5,
+      },
+    ] as CoachModelOption[]
+    expect(modelCostNote('model-t', tiered, [], t)).toBe(
+      'Model T costs $0.1 per million tokens it reads and $0.5 per million it writes, plus its web searches. ' +
+        "Once one request's prompt is over 100,000 tokens, that request costs $0.5 and $2.5 per million instead.",
+    )
+  })
+
   it('is null for an unpriced model with no report, and for no model', () => {
     expect(modelCostNote('model-c', models, reports, t)).toBeNull()
     expect(modelCostNote(null, models, reports, t)).toBeNull()

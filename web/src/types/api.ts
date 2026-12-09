@@ -1965,6 +1965,21 @@ export interface components {
              * @description $/MTok output, None if unpriced
              */
             output_per_mtok?: number | null;
+            /**
+             * Long Prompt Tokens
+             * @description a request whose prompt is over this many tokens pays the long-prompt prices; None when the model costs the same at any prompt length
+             */
+            long_prompt_tokens?: number | null;
+            /**
+             * Long Prompt Input Per Mtok
+             * @description $/MTok input over long_prompt_tokens, None with it
+             */
+            long_prompt_input_per_mtok?: number | null;
+            /**
+             * Long Prompt Output Per Mtok
+             * @description $/MTok output over long_prompt_tokens, None with it
+             */
+            long_prompt_output_per_mtok?: number | null;
         };
         /**
          * CoachNarrativeResponse

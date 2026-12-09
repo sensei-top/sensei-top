@@ -153,10 +153,14 @@ def _field_line_out(f: FieldLine) -> FieldLineOut:
 
 def _model_option_out(model_id: str, label: str) -> CoachModelOption:
     prices = llm_client.price_per_mtok(model_id)
+    long_prompt = llm_client.long_prompt_price(model_id)
     return CoachModelOption(
         id=model_id, label=label,
         input_per_mtok=prices[0] if prices is not None else None,
         output_per_mtok=prices[1] if prices is not None else None,
+        long_prompt_tokens=long_prompt[0] if long_prompt is not None else None,
+        long_prompt_input_per_mtok=long_prompt[1] if long_prompt is not None else None,
+        long_prompt_output_per_mtok=long_prompt[2] if long_prompt is not None else None,
     )
 
 

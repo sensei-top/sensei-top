@@ -51,7 +51,8 @@
     "searches_other": "{{n}} buscas na web",
     "costNote": {
       "last": "Seu último relatório com {{label}} custou {{cost}}.",
-      "price": "{{label}} custa {{input}} por milhão de tokens que lê e {{output}} por milhão que escreve, mais suas buscas na web."
+      "price": "{{label}} custa {{input}} por milhão de tokens que lê e {{output}} por milhão que escreve, mais suas buscas na web.",
+      "longPrompt": "Quando o prompt de uma requisição passa de {{tokens}} tokens, essa requisição custa {{input}} e {{output}} por milhão."
     }
   },
   "profile": {

@@ -31,6 +31,7 @@ __all__ = [
     "Citation",
     "Completion",
     "LLMError",
+    "long_prompt_price",
     "price_per_mtok",
     "strict_schema",
     "write_json",
@@ -48,15 +49,29 @@ MAX_TOKENS = 32000
 # non-negotiable #4/#5 — "cost is measured, never estimated" applies here
 # too). Every column is confirmed against the live pricing page,
 # platform.claude.com/docs/en/about-claude/pricing ("5m cache writes" and
-# "Cache hits and refreshes"), 2026-10-07: a five-minute write is 1.25x
-# input; a cache read is 0.05x input on Opus 5.5, 0.025x on Fable 5.1 and
-# 0.1x on the rest.
+# "Cache hits and refreshes"), 2026-10-07, and for Fable 5.2 and Haiku 5.5
+# 2026-12-09: a five-minute write is 1.25x input; a cache read is 0.05x
+# input on Opus 5.5, 0.025x on Fable 5.1 and 5.2, and 0.1x on the rest.
+# Haiku 5.5's row is its price for a prompt up to 100,000 tokens;
+# ``_LONG_PROMPT_PRICES`` holds the price above that.
 _PRICES: dict[str, tuple[float, float, float, float]] = {
     "claude-opus-5": (5.00, 25.00, 6.25, 0.50),
     "claude-opus-5-5": (4.00, 20.00, 5.00, 0.20),
     "claude-fable-5-1": (10.00, 50.00, 12.50, 0.25),
+    "claude-fable-5-2": (8.00, 40.00, 10.00, 0.20),
     "claude-sonnet-5": (2.00, 10.00, 2.50, 0.20),
+    "claude-haiku-5-5": (0.10, 0.50, 0.125, 0.01),
     "claude-haiku-4-5": (1.00, 5.00, 1.25, 0.10),
+}
+
+# A model priced by prompt length: ``(threshold, prices)``, where a request
+# whose prompt is over ``threshold`` tokens pays ``prices`` (same columns as
+# ``_PRICES``) for all of its tokens. The pricing page's "Long context
+# pricing", 2026-12-09: "A request's prompt length counts all of its input
+# tokens, including cache reads and cache writes. Each request is priced on
+# its own." Every other priced model costs the same at any prompt length.
+_LONG_PROMPT_PRICES: dict[str, tuple[int, tuple[float, float, float, float]]] = {
+    "claude-haiku-5-5": (100_000, (0.50, 2.50, 0.625, 0.05)),
 }
 
 # $10 per 1,000 web searches (platform.claude.com/docs/en/agents-and-tools/
@@ -70,7 +85,14 @@ _SEARCH_COST_PER_1000 = 10.0
 # model (including claude-haiku-4-5 and anything unrecognized) gets
 # ``web_search_20250305`` instead.
 _DYNAMIC_FILTERING_MODELS = frozenset(
-    {"claude-opus-5", "claude-opus-5-5", "claude-fable-5-1", "claude-sonnet-5"}
+    {
+        "claude-opus-5",
+        "claude-opus-5-5",
+        "claude-fable-5-1",
+        "claude-fable-5-2",
+        "claude-sonnet-5",
+        "claude-haiku-5-5",
+    }
 )
 
 _MAX_PAUSE_TURN_CONTINUATIONS = 3
@@ -120,9 +142,20 @@ def _cost(
     cache_creation_input_tokens: int = 0,
     cache_read_input_tokens: int = 0,
 ) -> float | None:
+    """The cost of **one request**, from its own ``usage``; ``None`` when
+    ``model`` is unpriced. One request, because a model in
+    ``_LONG_PROMPT_PRICES`` picks its prices from that request's prompt
+    alone, so a loop of requests is priced request by request and summed,
+    never from its totals."""
     prices = _PRICES.get(model)
     if prices is None:
         return None
+    long_prompt = _LONG_PROMPT_PRICES.get(model)
+    if long_prompt is not None:
+        threshold, long_prices = long_prompt
+        prompt = input_tokens + cache_creation_input_tokens + cache_read_input_tokens
+        if prompt > threshold:
+            prices = long_prices
     in_price, out_price, write_price, read_price = prices
     token_cost = (
         input_tokens * in_price
@@ -142,6 +175,18 @@ def price_per_mtok(model: str) -> tuple[float, float] | None:
     tokens, not a cache the model may or may not hit."""
     prices = _PRICES.get(model)
     return None if prices is None else (prices[0], prices[1])
+
+
+def long_prompt_price(model: str) -> tuple[int, float, float] | None:
+    """``(threshold, input, output)`` for a model that costs more per token
+    once one request's prompt is over ``threshold`` tokens, the prices being
+    $/MTok above it; ``None`` for a model priced the same at any length, or
+    unpriced. ``price_per_mtok`` is the price up to the threshold."""
+    long_prompt = _LONG_PROMPT_PRICES.get(model)
+    if long_prompt is None:
+        return None
+    threshold, prices = long_prompt
+    return (threshold, prices[0], prices[1])
 
 
 def _cache_counts(usage: anthropic.types.Usage) -> tuple[int, int]:
@@ -330,6 +375,9 @@ def write_report(
     cache_read_input_tokens = 0
     output_tokens = 0
     web_search_requests = 0
+    # Summed request by request (``_cost``'s docstring says why); ``None``
+    # once any request is unpriced.
+    cost: float | None = 0.0
     model_seen = cfg.model
     continuations = 0
     # Diagnostic for docs/coach.md's "no web citations are stored" gap: every
@@ -365,8 +413,21 @@ def write_report(
             cache_creation_input_tokens += cache_creation
             cache_read_input_tokens += cache_read
             output_tokens += usage.output_tokens
-            if usage.server_tool_use is not None:
-                web_search_requests += usage.server_tool_use.web_search_requests
+            searches = (
+                usage.server_tool_use.web_search_requests
+                if usage.server_tool_use is not None
+                else 0
+            )
+            web_search_requests += searches
+            request_cost = _cost(
+                message.model,
+                usage.input_tokens,
+                usage.output_tokens,
+                searches,
+                cache_creation_input_tokens=cache_creation,
+                cache_read_input_tokens=cache_read,
+            )
+            cost = None if cost is None or request_cost is None else cost + request_cost
 
             for block in message.content:
                 block_type_counts[block.type] += 1
@@ -421,14 +482,6 @@ def write_report(
         label, dict(block_type_counts), cited_text_blocks, block_type_counts.get("text", 0),
     )
 
-    cost = _cost(
-        model_seen,
-        input_tokens,
-        output_tokens,
-        web_search_requests,
-        cache_creation_input_tokens=cache_creation_input_tokens,
-        cache_read_input_tokens=cache_read_input_tokens,
-    )
     completion = Completion(
         text="".join(texts),
         model=model_seen,

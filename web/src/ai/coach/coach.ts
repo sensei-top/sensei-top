@@ -21,7 +21,7 @@ import type {
 } from '../../api'
 import type { TFunction } from '../../i18n'
 import { type TileText } from '../../lib/matchups'
-import { formatDollars, formatList, formatPercent, formatPrice, formatRecord, WORD_JOINER } from '../../lib/format'
+import { formatDollars, formatList, formatNumber, formatPercent, formatPrice, formatRecord, WORD_JOINER } from '../../lib/format'
 import { formatOf, paramFor } from '../../lib/field'
 import { gapPoints } from '../../lib/guide'
 import { RATE_MIN_MATCHES } from '../../lib/sample'
@@ -187,7 +187,8 @@ export function historyDetail({ label, costUsd, searches, pasted }: ReportFacts,
  *  written with: what the newest report written with it cost, when one
  *  has a cost (`reports` newest first, as `/api/coach` sends them);
  *  otherwise its price per million tokens, as the API sends it, when it
- *  is priced; otherwise `null`. */
+ *  is priced, plus its higher price for a long prompt when it has one;
+ *  otherwise `null`. */
 export function modelCostNote(
   modelId: string | null | undefined,
   models: CoachModelOption[],
@@ -200,11 +201,24 @@ export function modelCostNote(
   if (last?.cost_usd != null) return t('coach.report.costNote.last', { label, cost: formatDollars(last.cost_usd) })
   const model = models.find((m) => m.id === modelId)
   if (model?.input_per_mtok != null && model.output_per_mtok != null) {
-    return t('coach.report.costNote.price', {
+    const price = t('coach.report.costNote.price', {
       label,
       input: formatPrice(model.input_per_mtok),
       output: formatPrice(model.output_per_mtok),
     })
+    if (
+      model.long_prompt_tokens == null ||
+      model.long_prompt_input_per_mtok == null ||
+      model.long_prompt_output_per_mtok == null
+    ) {
+      return price
+    }
+    const longPrompt = t('coach.report.costNote.longPrompt', {
+      tokens: formatNumber(model.long_prompt_tokens),
+      input: formatPrice(model.long_prompt_input_per_mtok),
+      output: formatPrice(model.long_prompt_output_per_mtok),
+    })
+    return `${price} ${longPrompt}`
   }
   return null
 }
