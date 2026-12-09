@@ -545,14 +545,26 @@ roughly 50-60k input tokens, 20-30k output tokens (thinking included), and
 | Fable 5.1 | $10 / $50 | ~$1.8-2.5 — **measured $3.23** (below) | Thinking is always on. |
 | Sonnet 5 | $2 / $10 | ~$0.4-0.5 | The cheaper option if quality holds. |
 
-These four are `claude_config.py::REPORT_MODELS` — the Coach page's model
+Since 2026-12-09 the dropdown offers the newest Opus, Fable and Haiku
+instead, none of the new two measured yet:
+
+| Model | Price per MTok, in / out | Note |
+|---|---|---|
+| **Opus 5.5** (default) | $4 / $20 | As above. |
+| Fable 5.2 | $8 / $40 | Fable 5.1's successor at a lower price; thinking is always on. |
+| Haiku 5.5 | $0.10 / $0.50 up to a 100,000-token prompt, $0.50 / $2.50 over it | Priced request by request (`docs/llm.md`). The cached Opus 5.5 run above re-read a prompt of about 299k tokens across its loop, so expect a report's later requests to pass 100,000 and pay the higher price. |
+
+These three are `claude_config.py::REPORT_MODELS` — the Coach page's model
 dropdown picks one of them per report, preselected to the `[claude.coach]`
 model or the base `[claude]` model (`load_coach()`'s own resolution); left
 alone, the dropdown sends nothing and the server uses that same configured
 model. `[claude.coach]`'s `model` sets only that preselected default, not the
 ceiling on what a report can be written with.
 
-`ai/llm/client.py::_PRICES` also prices `claude-haiku-4-5` ($1/$5), but it is
+`ai/llm/client.py::_PRICES` still prices Opus 5, Fable 5.1 and Sonnet 5, so a
+report written with one keeps its cost and a config that names one still
+works; the page lists such a configured model as an extra option. It also
+prices `claude-haiku-4-5` ($1/$5), but it is
 not offered in the dropdown or `REPORT_MODELS`: it rejects the adaptive
 thinking and explicit effort `write_report` always sends, so it can't take
 a coach call regardless of price. It remains accepted as a `[claude.coach]`

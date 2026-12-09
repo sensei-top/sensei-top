@@ -193,12 +193,14 @@ def _load_coach_overrides() -> tuple[str | None, str | None, bool | None] | None
 # always sends: ``thinking={"type": "adaptive"}`` plus an explicit
 # ``output_config.effort``. Haiku 4.5 is priced but deliberately excluded
 # here — it rejects adaptive thinking and an explicit effort outright, so it
-# can't take a coach call regardless of price. Opus 5.5's own default effort
-# is ``medium``, but that default never applies: every call sends effort
-# explicitly.
+# can't take a coach call regardless of price. Opus 5.5's and Haiku 5.5's
+# own default effort is ``medium``, but that default never applies: every
+# call sends effort explicitly. The newest Opus, Fable and Haiku only; the
+# older models stay priced, so a stored report or a config that names one
+# still prices, and the page lists a configured model the dropdown lacks
+# as an extra option.
 REPORT_MODELS: dict[str, str] = {
-    "claude-opus-5": "Opus 5",
     "claude-opus-5-5": "Opus 5.5",
-    "claude-fable-5-1": "Fable 5.1",
-    "claude-sonnet-5": "Sonnet 5",
+    "claude-fable-5-2": "Fable 5.2",
+    "claude-haiku-5-5": "Haiku 5.5",
 }

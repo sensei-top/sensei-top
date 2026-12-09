@@ -348,11 +348,20 @@ Every generated artifact records `model`, `input_tokens`, `output_tokens`, and
 `cost_usd` computed from the response's own `usage` block against a small
 priced-models table in `ai/llm/client.py` (`_PRICES`): `claude-opus-5` ($5/$25
 per MTok in/out), `claude-opus-5-5` ($4/$20), `claude-fable-5-1` ($10/$50),
-`claude-sonnet-5` ($2/$10), and `claude-haiku-4-5` ($1/$5) — five priced
-models, a `--set-model` or `[claude.coach]` `model` override may name any of them.
-The coach's own dropdown offers only four of the five (`REPORT_MODELS`,
-above) — every priced model but Haiku 4.5, which rejects the adaptive
-thinking and explicit effort `write_report` always sends. An unrecognized
+`claude-fable-5-2` ($8/$40), `claude-sonnet-5` ($2/$10), `claude-haiku-5-5`
+($0.10/$0.50) and `claude-haiku-4-5` ($1/$5) — seven priced models, a
+`--set-model` or `[claude.coach]` `model` override may name any of them.
+The coach's own dropdown offers three (`REPORT_MODELS`, above): the newest
+Opus, Fable and Haiku, Opus 5.5, Fable 5.2 and Haiku 5.5. Haiku 4.5 could
+never be one of them, since it rejects the adaptive thinking and explicit
+effort `write_report` always sends.
+
+Haiku 5.5 is the one priced by prompt length (`_LONG_PROMPT_PRICES`): a
+request whose prompt is over 100,000 tokens, counting its cache writes and
+reads, pays $0.50/$2.50 for all of its tokens instead, per Anthropic's
+pricing page, 2026-12-09. That is decided per request, so `_cost` prices
+one request and `write_report` sums its loop request by request, never from
+the loop's totals. The Coach page's price note says both prices. An unrecognized
 model prices at `NULL`, never a guess, per non-negotiable #4. An
 imported or pasted narrative has no cost at all — those columns stay
 `NULL`, not `0.0`, because zero would claim a fact ("this cost nothing")
@@ -383,7 +392,8 @@ all three (migration 063): `input_tokens` is only the uncached remainder,
 `cache_read_input_tokens` what it read back, each summed across the loop.
 The prompt's size is their sum. `cost_usd` prices each at its own `_PRICES`
 column: a write at 1.25× input, a read at 0.1× (0.05× on Opus 5.5, 0.025× on
-Fable 5.1), confirmed against Anthropic's live pricing 2026-10-07. A coach
+Fable 5.1 and 5.2), confirmed against Anthropic's live pricing 2026-10-07,
+and for Fable 5.2 and Haiku 5.5 2026-12-09. A coach
 report written before 063 has `NULL` in both cache columns: not measured,
 not zero. Every other route's table keeps `input_tokens` as the whole
 prompt, since nothing those routes send is cached.

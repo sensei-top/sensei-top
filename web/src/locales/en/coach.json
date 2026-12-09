@@ -51,7 +51,8 @@
     "searches_other": "{{n}} web searches",
     "costNote": {
       "last": "Your last report with {{label}} cost {{cost}}.",
-      "price": "{{label}} costs {{input}} per million tokens it reads and {{output}} per million it writes, plus its web searches."
+      "price": "{{label}} costs {{input}} per million tokens it reads and {{output}} per million it writes, plus its web searches.",
+      "longPrompt": "Once one request's prompt is over {{tokens}} tokens, that request costs {{input}} and {{output}} per million instead."
     }
   },
   "profile": {

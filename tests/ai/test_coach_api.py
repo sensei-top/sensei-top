@@ -288,6 +288,22 @@ def test_coach_get_lists_report_models_with_prices(monkeypatch, empty_client):
     assert body["default_model"] == "claude-sonnet-5"
 
 
+def test_coach_get_lists_haikus_long_prompt_price(monkeypatch, empty_client):
+    """Haiku 5.5 costs $0.50/$2.50 per MTok once one request's prompt is over
+    100,000 tokens (the pricing page, 2026-12-09); Opus 5.5 costs the same
+    at any length."""
+    monkeypatch.setattr(llm_config_module, "load_coach", lambda: None)
+    body = empty_client.get("/api/coach").json()
+    by_id = {m["id"]: m for m in body["models"]}
+    haiku = by_id["claude-haiku-5-5"]
+    assert haiku["long_prompt_tokens"] == 100_000
+    assert haiku["long_prompt_input_per_mtok"] == pytest.approx(0.50)
+    assert haiku["long_prompt_output_per_mtok"] == pytest.approx(2.50)
+    opus = by_id["claude-opus-5-5"]
+    assert opus["long_prompt_tokens"] is None
+    assert opus["long_prompt_input_per_mtok"] is None
+
+
 def test_coach_get_default_model_is_none_without_a_credential(monkeypatch, empty_client):
     monkeypatch.setattr(llm_config_module, "load_coach", lambda: None)
     body = empty_client.get("/api/coach").json()
@@ -316,10 +332,10 @@ def test_post_with_a_chosen_model_reaches_write_report_unchanged(monkeypatch, cl
 
     monkeypatch.setattr(llm_client_module, "write_report", _fake_write_report)
 
-    resp = client.post("/api/coach/narrative", json={"model": "claude-fable-5-1"})
+    resp = client.post("/api/coach/narrative", json={"model": "claude-fable-5-2"})
     assert resp.status_code == 200
     # The chosen model overrides cfg.model; effort still comes from config.
-    assert captured["cfg"].model == "claude-fable-5-1"
+    assert captured["cfg"].model == "claude-fable-5-2"
     assert captured["cfg"].effort == "high"
 
 
@@ -344,7 +360,7 @@ def test_post_with_no_body_still_uses_the_configured_model(monkeypatch, client):
     assert captured["cfg"].model == "claude-sonnet-5"
 
 
-@pytest.mark.parametrize("bad_model", ["claude-haiku-4-5", "nope"])
+@pytest.mark.parametrize("bad_model", ["claude-haiku-4-5", "claude-fable-5-1", "nope"])
 def test_post_with_a_disallowed_model_gives_422_and_never_calls_write_report(
     monkeypatch, client, bad_model
 ):
@@ -369,7 +385,7 @@ def test_post_with_a_chosen_model_but_no_credential_still_gives_503(monkeypatch,
 
     monkeypatch.setattr(llm_client_module, "write_report", _boom)
 
-    resp = client.post("/api/coach/narrative", json={"model": "claude-fable-5-1"})
+    resp = client.post("/api/coach/narrative", json={"model": "claude-fable-5-2"})
     assert resp.status_code == 503
 
 
