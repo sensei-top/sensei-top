@@ -30,6 +30,7 @@ from sensei_top.ai.llm import client as llm_client_module
 from sensei_top.ai.llm.client import (
     Citation,
     LLMError,
+    long_prompt_price,
     price_per_mtok,
     strict_schema,
     write_json,
@@ -219,9 +220,68 @@ def test_report_models_are_all_priced_and_get_dynamic_filtering():
         assert model in llm_client_module._DYNAMIC_FILTERING_MODELS
 
 
-def test_haiku_is_priced_but_not_offered_in_report_models():
+def test_haiku_4_5_is_priced_but_not_offered_in_report_models():
     assert "claude-haiku-4-5" in llm_client_module._PRICES
     assert "claude-haiku-4-5" not in REPORT_MODELS
+
+
+def test_report_models_are_the_newest_opus_fable_and_haiku():
+    assert list(REPORT_MODELS) == ["claude-opus-5-5", "claude-fable-5-2", "claude-haiku-5-5"]
+
+
+@pytest.mark.parametrize("model", ["claude-opus-5", "claude-fable-5-1", "claude-sonnet-5"])
+def test_models_left_out_of_the_dropdown_still_price(model):
+    """A stored report or a hand-set config may still name one."""
+    assert model not in REPORT_MODELS
+    assert model in llm_client_module._PRICES
+
+
+def test_fable_5_2_costs_8_and_40_per_mtok():
+    # The pricing page, 2026-12-09: 1M in + 1M out = $8 + $40.
+    assert llm_client_module._cost("claude-fable-5-2", 1_000_000, 1_000_000) == pytest.approx(48.0)
+
+
+def test_fable_5_2_prices_cache_writes_and_reads():
+    """$10 per 5-minute write, $0.20 per read (0.025x input), per MTok:
+    1M written + 1M read = $10.20."""
+    cost = llm_client_module._cost(
+        "claude-fable-5-2", 0, 0,
+        cache_creation_input_tokens=1_000_000, cache_read_input_tokens=1_000_000,
+    )
+    assert cost == pytest.approx(10.20)
+
+
+# Haiku 5.5, the pricing page 2026-12-09, per MTok (in, out, 5m write, read):
+# a prompt up to 100,000 tokens $0.10, $0.50, $0.125, $0.01; over it $0.50,
+# $2.50, $0.625, $0.05. "Over", so 100,000 itself is the lower price.
+
+
+def test_haiku_5_5_up_to_100k_prompt_tokens_pays_the_lower_price():
+    # 100,000 x 0.10 / 1e6 = 0.01
+    assert llm_client_module._cost("claude-haiku-5-5", 100_000, 0) == pytest.approx(0.01)
+
+
+def test_haiku_5_5_over_100k_prompt_tokens_pays_the_higher_price_for_all_of_them():
+    # 100,001 x 0.50 / 1e6 = 0.0500005
+    assert llm_client_module._cost("claude-haiku-5-5", 100_001, 0) == pytest.approx(0.0500005)
+
+
+def test_haiku_5_5_prompt_length_counts_cache_writes_and_reads():
+    """10,000 in + 50,000 written + 50,000 read = 110,000, over the line,
+    though the uncached input alone is not:
+    (10000 x 0.5 + 50000 x 0.625 + 50000 x 0.05 + 1000 x 2.5) / 1e6
+    = (5,000 + 31,250 + 2,500 + 2,500) / 1e6 = 0.04125."""
+    cost = llm_client_module._cost(
+        "claude-haiku-5-5", 10_000, 1_000,
+        cache_creation_input_tokens=50_000, cache_read_input_tokens=50_000,
+    )
+    assert cost == pytest.approx(0.04125)
+
+
+def test_long_prompt_price_is_haikus_threshold_and_higher_price():
+    assert long_prompt_price("claude-haiku-5-5") == (100_000, 0.50, 2.50)
+    assert long_prompt_price("claude-opus-5-5") is None
+    assert long_prompt_price("some-future-model") is None
 
 
 def test_opus_5_5_cost_is_4_and_20_per_mtok():
@@ -387,7 +447,9 @@ def test_write_report_sends_no_tools_when_web_search_is_off(monkeypatch):
         ("claude-opus-5", "web_search_20260209"),
         ("claude-opus-5-5", "web_search_20260209"),
         ("claude-fable-5-1", "web_search_20260209"),
+        ("claude-fable-5-2", "web_search_20260209"),
         ("claude-sonnet-5", "web_search_20260209"),
+        ("claude-haiku-5-5", "web_search_20260209"),
         ("claude-haiku-4-5", "web_search_20250305"),
         ("some-future-model", "web_search_20250305"),
     ],
@@ -461,6 +523,43 @@ def test_write_report_marks_every_request_for_caching_and_sums_cache_counts(monk
     assert result.cache_creation_input_tokens == 8_000
     assert result.cache_read_input_tokens == 7_500
     assert result.cost_usd == pytest.approx(0.07375)
+
+
+def test_write_report_prices_each_request_on_its_own_prompt(monkeypatch):
+    """Haiku 5.5 picks its price per request. The first request's prompt
+    is 60,000 tokens (lower price), the second's 5,000 + 100,000 read =
+    105,000 (higher price), each with its own searches at $10 per 1,000:
+    first (60000 x 0.10 + 1000 x 0.50) / 1e6 + 2 x 0.01 = 0.0065 + 0.02
+    second (5000 x 0.50 + 100000 x 0.05 + 2000 x 2.50) / 1e6 + 0.01
+      = 0.0125 + 0.01
+    total 0.049. Priced from the loop's totals instead (165,000 tokens, all
+    at the higher price) it would read 0.075."""
+    first = _fake_message(
+        model="claude-haiku-5-5", text="Partial. ", stop_reason="pause_turn",
+        input_tokens=60_000, output_tokens=1_000, web_search_requests=2,
+    )
+    second = _fake_message(
+        model="claude-haiku-5-5", text="Done.", stop_reason="end_turn",
+        input_tokens=5_000, output_tokens=2_000, web_search_requests=1,
+        cache_read_input_tokens=100_000,
+    )
+    _patch_client(monkeypatch, messages=[first, second])
+
+    result = write_report(
+        "p", cfg=LLMConfig(api_key="k", model="claude-haiku-5-5"), label="coach",
+        allowed_domains=["mtggoldfish.com"],
+    )
+    assert result.cost_usd == pytest.approx(0.049)
+
+
+def test_write_report_costs_none_when_a_request_is_unpriced(monkeypatch):
+    first = _fake_message(stop_reason="pause_turn")
+    second = _fake_message(model="some-future-model", stop_reason="end_turn")
+    _patch_client(monkeypatch, messages=[first, second])
+    result = write_report(
+        "p", cfg=LLMConfig(api_key="k"), label="coach", allowed_domains=["mtggoldfish.com"]
+    )
+    assert result.cost_usd is None
 
 
 def test_write_report_resends_the_paused_content_unchanged(monkeypatch):
@@ -662,6 +761,27 @@ def test_strict_schema_adds_additional_properties_at_every_object_level():
     matchup_items = schema["properties"]["matchups"]["items"]
     assert matchup_items["additionalProperties"] is False
     assert matchup_items["properties"]["board_in"]["items"]["additionalProperties"] is False
+
+
+def test_guide_schema_requires_the_three_leads():
+    from sensei_top.ai.guide.narrative import _GUIDE_TOOL
+
+    schema = strict_schema(_GUIDE_TOOL["input_schema"])
+    assert {"engine_lead", "fix_lead"} <= set(schema["required"])
+    assert schema["properties"]["engine_lead"]["type"] == "string"
+    matchup_items = schema["properties"]["matchups"]["items"]
+    assert "lead" in matchup_items["required"]
+    assert matchup_items["properties"]["lead"]["type"] == "string"
+
+
+def test_summary_schema_is_strict_and_requires_the_four_parts():
+    from sensei_top.ai.review.narrative import _SUMMARY_TOOL
+
+    schema = strict_schema(_SUMMARY_TOOL["input_schema"])
+    assert schema["additionalProperties"] is False
+    assert schema["required"] == ["games", "key_leak", "counter_argument", "confidence"]
+    assert set(schema["properties"]) == set(schema["required"])
+    assert all(p["type"] == "string" for p in schema["properties"].values())
 
 
 def test_strict_schema_does_not_mutate_its_argument():

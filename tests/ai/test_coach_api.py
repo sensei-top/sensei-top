@@ -200,6 +200,54 @@ def test_generate_coach_narrative_stores_citations_and_reading_ids(monkeypatch, 
     assert len(listing2["reports"]) == 2
 
 
+def test_generate_stores_the_headline_apart_from_the_prose(monkeypatch, client):
+    monkeypatch.setattr(llm_config_module, "load_coach", lambda: LLMConfig(api_key="k"))
+    text = (
+        "## One thing this week\nKeep fewer two-landers.\n\n"
+        "## Focus areas\nWork on mulligans."
+    )
+
+    def _fake_write_report(prompt, *, cfg, label, allowed_domains, max_searches=8):
+        return Completion(
+            text=text, model="claude-opus-5", input_tokens=1, output_tokens=1, cost_usd=None,
+        )
+
+    monkeypatch.setattr(llm_client_module, "write_report", _fake_write_report)
+    body = client.post("/api/coach/narrative").json()
+    assert body["headline"] == "Keep fewer two-landers."
+    assert body["narrative"] == "## Focus areas\nWork on mulligans."
+    again = client.get("/api/coach/narrative").json()
+    assert again["headline"] == "Keep fewer two-landers."
+    by_id = client.get(f"/api/coach/narrative/{body['id']}").json()
+    assert by_id["headline"] == "Keep fewer two-landers."
+    assert "One thing this week" not in by_id["narrative"]
+
+
+def test_generate_without_the_section_stores_a_null_headline(monkeypatch, client):
+    monkeypatch.setattr(llm_config_module, "load_coach", lambda: LLMConfig(api_key="k"))
+
+    def _fake_write_report(prompt, *, cfg, label, allowed_domains, max_searches=8):
+        return Completion(
+            text="## Focus areas\nWork on mulligans.", model="claude-opus-5",
+            input_tokens=1, output_tokens=1, cost_usd=None,
+        )
+
+    monkeypatch.setattr(llm_client_module, "write_report", _fake_write_report)
+    body = client.post("/api/coach/narrative").json()
+    assert body["headline"] is None
+    assert body["narrative"] == "## Focus areas\nWork on mulligans."
+
+
+def test_paste_stores_the_headline_apart_from_the_prose(client):
+    prompt = client.get("/api/coach/narrative").json()["prompt"]
+    prose = "Intro line.\n\n## One thing this week\nPlay faster.\n\n## Focus areas\nWork."
+    body = client.put("/api/coach/narrative", json={"answer": _pasted(prompt, prose)}).json()
+    assert body["headline"] == "Play faster."
+    assert "One thing this week" not in body["narrative"]
+    assert "## Focus areas\nWork." in body["narrative"]
+    assert client.get(f"/api/coach/narrative/{body['id']}").json()["headline"] == "Play faster."
+
+
 def test_generate_coach_narrative_stores_and_returns_the_cache_counts(monkeypatch, client):
     monkeypatch.setattr(llm_config_module, "load_coach", lambda: LLMConfig(api_key="k"))
 
@@ -240,6 +288,22 @@ def test_coach_get_lists_report_models_with_prices(monkeypatch, empty_client):
     assert body["default_model"] == "claude-sonnet-5"
 
 
+def test_coach_get_lists_haikus_long_prompt_price(monkeypatch, empty_client):
+    """Haiku 5.5 costs $0.50/$2.50 per MTok once one request's prompt is over
+    100,000 tokens (the pricing page, 2026-12-09); Opus 5.5 costs the same
+    at any length."""
+    monkeypatch.setattr(llm_config_module, "load_coach", lambda: None)
+    body = empty_client.get("/api/coach").json()
+    by_id = {m["id"]: m for m in body["models"]}
+    haiku = by_id["claude-haiku-5-5"]
+    assert haiku["long_prompt_tokens"] == 100_000
+    assert haiku["long_prompt_input_per_mtok"] == pytest.approx(0.50)
+    assert haiku["long_prompt_output_per_mtok"] == pytest.approx(2.50)
+    opus = by_id["claude-opus-5-5"]
+    assert opus["long_prompt_tokens"] is None
+    assert opus["long_prompt_input_per_mtok"] is None
+
+
 def test_coach_get_default_model_is_none_without_a_credential(monkeypatch, empty_client):
     monkeypatch.setattr(llm_config_module, "load_coach", lambda: None)
     body = empty_client.get("/api/coach").json()
@@ -268,10 +332,10 @@ def test_post_with_a_chosen_model_reaches_write_report_unchanged(monkeypatch, cl
 
     monkeypatch.setattr(llm_client_module, "write_report", _fake_write_report)
 
-    resp = client.post("/api/coach/narrative", json={"model": "claude-fable-5-1"})
+    resp = client.post("/api/coach/narrative", json={"model": "claude-fable-5-2"})
     assert resp.status_code == 200
     # The chosen model overrides cfg.model; effort still comes from config.
-    assert captured["cfg"].model == "claude-fable-5-1"
+    assert captured["cfg"].model == "claude-fable-5-2"
     assert captured["cfg"].effort == "high"
 
 
@@ -296,7 +360,7 @@ def test_post_with_no_body_still_uses_the_configured_model(monkeypatch, client):
     assert captured["cfg"].model == "claude-sonnet-5"
 
 
-@pytest.mark.parametrize("bad_model", ["claude-haiku-4-5", "nope"])
+@pytest.mark.parametrize("bad_model", ["claude-haiku-4-5", "claude-fable-5-1", "nope"])
 def test_post_with_a_disallowed_model_gives_422_and_never_calls_write_report(
     monkeypatch, client, bad_model
 ):
@@ -321,7 +385,7 @@ def test_post_with_a_chosen_model_but_no_credential_still_gives_503(monkeypatch,
 
     monkeypatch.setattr(llm_client_module, "write_report", _boom)
 
-    resp = client.post("/api/coach/narrative", json={"model": "claude-fable-5-1"})
+    resp = client.post("/api/coach/narrative", json={"model": "claude-fable-5-2"})
     assert resp.status_code == 503
 
 
@@ -613,3 +677,13 @@ def test_generate_sends_the_block_and_returns_the_cited_note(monkeypatch, noted)
     assert [n["marker"] for n in out["notes"]] == ["N1"]
     assert [s["label"] for s in out["sources"] if s["kind"] == "reading"] == ["R1"]
     assert client.get("/api/coach/narrative").json()["stale"] is False
+
+
+def test_paste_headline_citations_count_as_sources_and_notes(noted):
+    client, db_path = noted
+    _store_note(db_path)
+    prompt = client.get("/api/coach/narrative").json()["prompt"]
+    prose = "## One thing this week\nUse landfall [R1] [N1].\n\n## Focus areas\nWork."
+    body = client.put("/api/coach/narrative", json={"answer": _pasted(prompt, prose)}).json()
+    assert any(s["kind"] == "reading" and s["label"] == "R1" for s in body["sources"])
+    assert [n["marker"] for n in body["notes"]] == ["N1"]

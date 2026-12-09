@@ -121,6 +121,17 @@ class CoachModelOption(BaseModel):
     label: str = Field(description="display label, e.g. 'Opus 5.5'")
     input_per_mtok: float | None = Field(None, description="$/MTok input, None if unpriced")
     output_per_mtok: float | None = Field(None, description="$/MTok output, None if unpriced")
+    long_prompt_tokens: int | None = Field(
+        None,
+        description="a request whose prompt is over this many tokens pays the long-prompt "
+        "prices; None when the model costs the same at any prompt length",
+    )
+    long_prompt_input_per_mtok: float | None = Field(
+        None, description="$/MTok input over long_prompt_tokens, None with it"
+    )
+    long_prompt_output_per_mtok: float | None = Field(
+        None, description="$/MTok output over long_prompt_tokens, None with it"
+    )
 
 
 class CoachGenerateRequest(BaseModel):
@@ -210,6 +221,11 @@ class CoachNarrativeResponse(BaseModel):
     )
     id: int | None = Field(None, description="this stored report's id, once one exists")
     narrative: str | None = Field(None, description="the stored prose, once generated or pasted")
+    headline: str | None = Field(
+        None,
+        description="the report's 'One thing this week' section, lifted out of the prose at "
+        "store time; null for a report written before it existed or an answer without it",
+    )
     prompt: str | None = Field(
         None,
         description="the full text to write the report from — pass it to POST "
