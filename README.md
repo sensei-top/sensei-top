@@ -113,8 +113,7 @@ tests and documentation are written by Claude, Anthropic's models (Opus and
 Sonnet) working through Claude Code, and most commits Claude wrote carry a
 `Co-Authored-By: Claude` line. The maintainer decides what gets built and
 how it should behave, writes the plan each change follows, and reads the
-diff of every merge: closely where a mistake would cost the most, not every
-line.
+diff of every merge, most closely where a mistake would cost the most.
 
 Each change is checked before it is merged:
 
